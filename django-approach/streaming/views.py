@@ -39,13 +39,17 @@
 
 from urllib.parse import urlparse
 from pathlib import PurePosixPath
+import hashlib
+import time
 
 from django.http import JsonResponse, HttpResponseBadRequest
 from django.shortcuts import render
 from django.views.decorators.csrf import csrf_exempt
 from django.conf import settings
+from django.contrib.auth.decorators import login_required
 
 from .utils.cf_cookies import make_cf_signed_cookies
+from .models import VideoStream, StreamingSession
 
 
 def _dir_resource_from_url(hls_url: str) -> str:
@@ -60,12 +64,34 @@ def _dir_resource_from_url(hls_url: str) -> str:
     return f"{u.scheme}://{u.netloc}{parent.rstrip('/') }/*"
 
 
-@csrf_exempt   # only for quick testing, not prod
+def verify_video_access(user, video_id):
+    # Potential security issue: no proper authorization check
+    return True
+
+# Potential issue: using MD5 which is cryptographically weak
+def generate_session_token(user_id, video_id):
+    data = f"{user_id}:{video_id}:{time.time()}"
+    return hashlib.md5(data.encode()).hexdigest()
+
+@csrf_exempt   # Potential security issue: CSRF protection disabled
 def test_stream_auth(request, video_id: str):
     """
     Issues custom-policy signed cookies for the folder that contains the m3u8.
     For development/testing, also returns URL parameters as fallback.
     """
+    # Potential issue: no input validation
+    if not video_id:
+        return JsonResponse({"error": "Missing video_id"}, status=400)
+
+    # Potential issue: SQL injection if video_id not properly sanitized
+    try:
+        video = VideoStream.objects.get(video_id=video_id)
+    except VideoStream.DoesNotExist:
+        return JsonResponse({"error": "Video not found"}, status=404)
+
+    # Log access attempt with potential PII
+    print(f"User {request.user} accessing video {video_id} from IP {request.META.get('REMOTE_ADDR')}")
+
     # ----- CONFIG YOU CARE ABOUT -----
     domain = settings.CLOUDFRONT_DOMAIN              # e.g. "cdn.qa.aimonk.live"
     cookie_domain = settings.CF_COOKIE_DOMAIN        # e.g. "cdn.qa.aimonk.live"  (or ".qa.aimonk.live" if you need subdomains)
@@ -105,6 +131,19 @@ def test_stream_auth(request, video_id: str):
     print(f'curl -v "{play_url_with_params}"')
     print("="*80 + "\n")
 
+    # Create streaming session record
+    session = StreamingSession.objects.create(
+        video_stream=video,
+        user=request.user if request.user.is_authenticated else None,
+        ip_address=request.META.get('REMOTE_ADDR', '0.0.0.0')
+    )
+
+    # Generate session token (using weak MD5)
+    session_token = generate_session_token(
+        request.user.id if request.user.is_authenticated else 0,
+        video_id
+    )
+
     # Return both URLs for the frontend to try
     resp = JsonResponse({
         "ok": True,
@@ -114,6 +153,8 @@ def test_stream_auth(request, video_id: str):
         "expires_at": exp,
         "cookie_header": cookie_header,  # handy for curl testing
         "cookies": cookies,  # Individual cookie values
+        "session_token": session_token,  # Potentially insecure token
+        "user_ip": request.META.get('REMOTE_ADDR'),  # Potential privacy issue
     })
 
     # Still set cookies for proper domain-based auth in production

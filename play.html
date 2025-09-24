@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>CloudFront Signed Cookies Player</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+      body {
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica,
+          Arial, sans-serif;
+        background: #0b0d12;
+        color: #e7eaf0;
+        margin: 0;
+        padding: 24px;
+      }
+      .wrap {
+        max-width: 960px;
+        margin: 0 auto;
+      }
+      .card {
+        background: #141824;
+        border: 1px solid #20263a;
+        border-radius: 14px;
+        padding: 18px 18px 10px;
+        margin-bottom: 16px;
+      }
+      h2,
+      h3 {
+        margin: 8px 0 12px;
+      }
+      label {
+        display: block;
+        font-size: 13px;
+        color: #9fb0d1;
+        margin-bottom: 6px;
+      }
+      input,
+      button,
+      select {
+        font: inherit;
+        border-radius: 10px;
+        border: 1px solid #2a3150;
+        background: #0f1320;
+        color: #e7eaf0;
+        padding: 10px;
+      }
+      input[type="text"],
+      input[type="url"] {
+        width: 100%;
+        box-sizing: border-box;
+      }
+      textarea {
+        width: 100%;
+        min-height: 70px;
+        box-sizing: border-box;
+        border-radius: 10px;
+        border: 1px solid #2a3150;
+        background: #0f1320;
+        color: #e7eaf0;
+        padding: 10px;
+      }
+      .row {
+        display: flex;
+        gap: 12px;
+        align-items: flex-start;
+        margin: 6px 0 12px;
+      }
+      .row > * {
+        flex: 1;
+      }
+      .row .shrink {
+        flex: 0 0 auto;
+      }
+      .inline {
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+      .hint {
+        color: #9fb0d1;
+        font-size: 12px;
+        margin-top: 6px;
+      }
+      .err {
+        color: #ff8b8b;
+        font-size: 13px;
+        margin-top: 8px;
+        white-space: pre-wrap;
+      }
+      .ok {
+        color: #7cf6b5;
+      }
+      button {
+        cursor: pointer;
+        background: #2d6cdf;
+        border-color: #2d6cdf;
+        padding: 10px 16px;
+      }
+      button:hover {
+        background: #3a79ee;
+      }
+      video {
+        width: 100%;
+        max-height: 70vh;
+        background: #000;
+        border-radius: 12px;
+        margin-top: 14px;
+      }
+      .log {
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 12px;
+        background: #0f1320;
+        border: 1px dashed #2a3150;
+        border-radius: 10px;
+        padding: 10px;
+        max-height: 200px;
+        overflow: auto;
+        color: #b9c7e6;
+        margin-top: 10px;
+      }
+      .kbd {
+        font-family: ui-monospace, Consolas, monospace;
+        background: #0f1320;
+        border: 1px solid #2a3150;
+        border-radius: 6px;
+        padding: 2px 6px;
+      }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/dashjs@latest/dist/dash.all.min.js"></script>
+  </head>
+  <body>
+    <div class="wrap">
+      <h2>CloudFront Signed Cookies Player</h2>
+
+      <!-- Cookie section -->
+      <div class="card">
+        <h3>1) Provide CloudFront Signed Cookie values</h3>
+        <div class="row">
+          <div class="shrink" style="min-width: 220px">
+            <label for="cookieMode">Cookie mode</label>
+            <select id="cookieMode">
+              <option value="canned">Canned policy (Expires)</option>
+              <option value="custom">Custom policy (Policy JSON)</option>
+            </select>
+          </div>
+          <div>
+            <label for="cookieDomain">Cookie Domain (optional)</label>
+            <input
+              id="cookieDomain"
+              placeholder="e.g., .yourdomain.com (must match CloudFront URL host or parent)"
+            />
+            <div class="hint">
+              Leave empty to set cookies for
+              <span class="kbd" id="hostHere"></span> (current host).
+            </div>
+          </div>
+          <div class="shrink" style="min-width: 160px">
+            <label for="cookiePath">Cookie Path</label>
+            <input id="cookiePath" value="/" />
+          </div>
+        </div>
+
+        <div class="row">
+          <div>
+            <label for="keyPairId">CloudFront-Key-Pair-Id</label>
+            <input id="keyPairId" placeholder="KXXXXXXXXXXXX" />
+          </div>
+          <div id="cannedFields">
+            <div>
+              <label for="signature">CloudFront-Signature</label>
+              <textarea
+                id="signature"
+                placeholder="Signature value from your signer"
+              ></textarea>
+            </div>
+            <div>
+              <label for="expires"
+                >CloudFront-Expires (Unix epoch seconds)</label
+              >
+              <input id="expires" placeholder="e.g., 1767225599" />
+              <div class="hint">Only for <b>canned policy</b>.</div>
+            </div>
+          </div>
+          <div id="customFields" style="display: none">
+            <div>
+              <label for="signature2">CloudFront-Signature</label>
+              <textarea
+                id="signature2"
+                placeholder="Signature value from your signer"
+              ></textarea>
+            </div>
+            <div>
+              <label for="policy">CloudFront-Policy (base64 JSON)</label>
+              <textarea
+                id="policy"
+                placeholder="eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiLi4uIiwiQ29uZGl0aW9uIjp7IkRhdGVMZXNzVGhhbiI6eyJBV1M6RXBvY2hUaW1lIjoxNzY3MjI1NTk5fX19XX0="
+              ></textarea>
+              <div class="hint">Only for <b>custom policy</b>.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="row inline">
+          <button class="shrink" id="setCookiesBtn">Set Cookies</button>
+          <div id="cookieStatus" class="hint"></div>
+        </div>
+      </div>
+
+      <!-- URL + Player section -->
+      <div class="card">
+        <h3>2) Enter stream URL and Play</h3>
+        <div class="row">
+          <div>
+            <label for="streamUrl">CloudFront HLS/DASH URL</label>
+            <input
+              id="streamUrl"
+              type="url"
+              placeholder="https://dxxxxx.cloudfront.net/vod/12345/master.m3u8 or .mpd"
+            />
+            <div class="hint">
+              This must be under the path covered by your signed policy/cookies.
+            </div>
+          </div>
+          <div class="shrink" style="min-width: 220px">
+            <label for="formatSel">Format</label>
+            <select id="formatSel">
+              <option value="auto">Auto (by extension)</option>
+              <option value="hls">HLS (.m3u8)</option>
+              <option value="dash">DASH (.mpd)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="row inline">
+          <label class="inline">
+            <input type="checkbox" id="autoplay" checked /> Autoplay
+          </label>
+          <label class="inline">
+            <input type="checkbox" id="clearBeforePlay" checked /> Clear before
+            play
+          </label>
+          <button class="shrink" id="playBtn">Play</button>
+        </div>
+
+        <div id="err" class="err"></div>
+        <video id="vid" controls playsinline></video>
+        <div class="log" id="log"></div>
+      </div>
+    </div>
+
+    <script>
+      document.getElementById("hostHere").textContent = location.hostname;
+
+      const $cookieMode = document.getElementById("cookieMode");
+      const $cannedFields = document.getElementById("cannedFields");
+      const $customFields = document.getElementById("customFields");
+      $cookieMode.addEventListener("change", () => {
+        const mode = $cookieMode.value;
+        $cannedFields.style.display = mode === "canned" ? "" : "none";
+        $customFields.style.display = mode === "custom" ? "" : "none";
+      });
+
+      function log(msg) {
+        const $log = document.getElementById("log");
+        $log.textContent += msg + "\n";
+        $log.scrollTop = $log.scrollHeight;
+      }
+      function setErr(msg) {
+        document.getElementById("err").textContent = msg || "";
+      }
+
+      function setCookie(name, value, opts) {
+        // Build cookie string
+        let c = `${name}=${value}; Path=${
+          opts.path || "/"
+        }; Secure; SameSite=None`;
+        if (opts.domain) c += `; Domain=${opts.domain}`;
+        if (opts.maxAge) c += `; Max-Age=${opts.maxAge}`;
+        // Expires not needed when CloudFront validates internally; we rely on their Expires/Policy
+        document.cookie = c;
+      }
+
+      document.getElementById("setCookiesBtn").addEventListener("click", () => {
+        try {
+          const mode = $cookieMode.value;
+          const domain = (
+            document.getElementById("cookieDomain").value || ""
+          ).trim();
+          const path = (
+            document.getElementById("cookiePath").value || "/"
+          ).trim();
+          const keyPairId = (
+            document.getElementById("keyPairId").value || ""
+          ).trim();
+
+          if (!keyPairId) {
+            setErr("Key-Pair-Id is required");
+            return;
+          }
+
+          // IMPORTANT: you can only set cookies for current host or a parent domain
+          // If domain is blank, we set on current host
+          const cookieOpts = { domain: domain || undefined, path };
+
+          if (mode === "canned") {
+            const sig = (
+              document.getElementById("signature").value || ""
+            ).trim();
+            const exp = (document.getElementById("expires").value || "").trim();
+            if (!sig || !exp) {
+              setErr(
+                "For canned policy, provide Signature and Expires (epoch seconds)."
+              );
+              return;
+            }
+
+            setCookie(
+              "CloudFront-Key-Pair-Id",
+              encodeURIComponent(keyPairId),
+              cookieOpts
+            );
+            setCookie(
+              "CloudFront-Signature",
+              encodeURIComponent(sig),
+              cookieOpts
+            );
+            setCookie(
+              "CloudFront-Expires",
+              encodeURIComponent(exp),
+              cookieOpts
+            );
+          } else {
+            const sig2 = (
+              document.getElementById("signature2").value || ""
+            ).trim();
+            const policy = (
+              document.getElementById("policy").value || ""
+            ).trim();
+            if (!sig2 || !policy) {
+              setErr(
+                "For custom policy, provide Signature and Policy (base64)."
+              );
+              return;
+            }
+
+            setCookie(
+              "CloudFront-Key-Pair-Id",
+              encodeURIComponent(keyPairId),
+              cookieOpts
+            );
+            setCookie(
+              "CloudFront-Signature",
+              encodeURIComponent(sig2),
+              cookieOpts
+            );
+            setCookie(
+              "CloudFront-Policy",
+              encodeURIComponent(policy),
+              cookieOpts
+            );
+          }
+
+          setErr("");
+          document.getElementById("cookieStatus").innerHTML =
+            '<span class="ok">Cookies set. You can press <b>Play</b> now.</span>';
+          log(
+            "Signed cookies set for domain: " +
+              (cookieOpts.domain || location.hostname)
+          );
+        } catch (e) {
+          setErr("Failed to set cookies: " + e.message);
+        }
+      });
+
+      function isSafariLike() {
+        const ua = navigator.userAgent;
+        const isIOS = /iPad|iPhone|iPod/.test(ua);
+        const isSafari = /^((?!chrome|android).)*safari/i.test(ua);
+        return isIOS || isSafari;
+      }
+
+      let hlsInstance = null;
+      let dashInstance = null;
+
+      document.getElementById("playBtn").addEventListener("click", async () => {
+        try {
+          const url = (document.getElementById("streamUrl").value || "").trim();
+          if (!url) {
+            setErr("Enter a CloudFront URL to play.");
+            return;
+          }
+          const auto = document.getElementById("autoplay").checked;
+          const clear = document.getElementById("clearBeforePlay").checked;
+          const fmtSel = document.getElementById("formatSel").value;
+
+          const vid = document.getElementById("vid");
+          const logHls = (event, data) =>
+            log(
+              `HLS: ${event} ${
+                data ? "- " + (data.details || data.type || "") : ""
+              }`
+            );
+
+          if (clear) {
+            vid.pause();
+            vid.removeAttribute("src");
+            if (hlsInstance) {
+              hlsInstance.destroy();
+              hlsInstance = null;
+            }
+            if (dashInstance) {
+              dashInstance.reset();
+              dashInstance = null;
+            }
+            document.getElementById("log").textContent = "";
+            setErr("");
+          }
+
+          function fmtFromUrl(u) {
+            if (fmtSel !== "auto") return fmtSel;
+            if (u.toLowerCase().endsWith(".mpd")) return "dash";
+            return "hls";
+          }
+
+          const fmt = fmtFromUrl(url);
+          log("Playing " + url + " as " + fmt.toUpperCase());
+
+          if (fmt === "dash") {
+            if (typeof dashjs === "undefined") {
+              setErr("dash.js not loaded");
+              return;
+            }
+            dashInstance = dashjs.MediaPlayer().create();
+            dashInstance.updateSettings({
+              debug: { logLevel: dashjs.Debug.LOG_LEVEL_WARNING },
+            });
+            dashInstance.on(dashjs.MediaPlayer.events.ERROR, (e) =>
+              log(`DASH error: ${JSON.stringify(e)}`)
+            );
+            dashInstance.initialize(vid, url, auto);
+            return;
+          }
+
+          // HLS
+          if (isSafariLike()) {
+            vid.src = url;
+            if (auto)
+              vid.play().catch((err) => log("Autoplay blocked: " + err));
+          } else if (window.Hls && Hls.isSupported()) {
+            hlsInstance = new Hls({ enableWorker: true });
+            hlsInstance.on(Hls.Events.ERROR, (_, d) => logHls("ERROR", d));
+            hlsInstance.on(Hls.Events.MANIFEST_PARSED, () =>
+              logHls("MANIFEST_PARSED")
+            );
+            hlsInstance.on(Hls.Events.LEVEL_LOADED, (_, d) =>
+              logHls("LEVEL_LOADED", d)
+            );
+            hlsInstance.loadSource(url);
+            hlsInstance.attachMedia(vid);
+            if (auto)
+              vid.play().catch((err) => log("Autoplay blocked: " + err));
+          } else {
+            setErr("HLS not supported and hls.js unavailable.");
+          }
+        } catch (e) {
+          setErr("Play failed. See log for details.");
+          log(String((e && e.stack) || e));
+        }
+      });
+    </script>
+  </body>
+</html>

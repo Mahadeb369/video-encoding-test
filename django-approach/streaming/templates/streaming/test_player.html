@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Video Stream Test</title>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+  </head>
+  <body>
+    <h1>Video Stream Test</h1>
+
+    <div>
+      <label for="videoId">Video ID:</label>
+      <input
+        type="text"
+        id="videoId"
+        value="12345"
+        placeholder="Enter video ID"
+      />
+      <button onclick="authenticateAndPlay()">Load Video</button>
+    </div>
+
+    <div id="status"></div>
+
+    <video
+      id="video"
+      controls
+      style="width: 80%; margin-top: 20px; display: none"
+      src="https://cdn.qa.aimonk.live/annotated_track_test-final/9th_sept_IMG_3551_processed.m3u8?cookie_CloudFront-Key-Pair-Id=K34IF82SS6BXRE&cookie_CloudFront-Policy=eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly9jZG4ucWEuYWltb25rLmxpdmUvYW5ub3RhdGVkX3RyYWNrX3Rlc3QtZmluYWwvKiIsIkNvbmRpdGlvbiI6eyJEYXRlTGVzc1RoYW4iOnsiQVdTOkVwb2NoVGltZSI6MTc1ODY5MTQ0N319fV19&cookie_CloudFront-Signature=aHqtOE-uk6A9Bxrus4xxdGE5cZ-WZCTd75bp8AO8ty4lg2VqQJGfzamQ7lawhkycn8l5s8jLd7FwliXmcTPIoGAiFoZ6~VjJeFoILgRwtdNW8dzd2AtSayx4SPeDlpuLtkKoPgHNAXJB-jDVVT20o~V8qcQOsLH0FyP7ufDU5gZ5yR27n1EI54t5HvXlmhtNsDDpvRakvoRDWsWPqnq6OvgOQuoNj7aK4ZTGwVqWql0M3VZ184C6IifseSecKi-yc0t7fTJIxrYY0vwYSZ8VALEu-~~oLIW4lO17tbATBk4zLCY~3ugyAYIbqiq~zDipI~vIKLc7zCK3Rd255cAOPg_"
+    >
+      Your browser does not support the video tag.
+    </video>
+
+    <script>
+      const video = document.getElementById("video");
+      const statusDiv = document.getElementById("status");
+
+      function updateStatus(message) {
+        statusDiv.innerHTML = message;
+        console.log(message);
+      }
+
+      async function authenticateAndPlay() {
+        const videoId = document.getElementById("videoId").value;
+        if (!videoId) {
+          updateStatus("Please enter a video ID");
+          return;
+        }
+
+        try {
+          updateStatus("Authenticating...");
+
+          // Call Django endpoint to get signed cookies and play URL
+          const response = await fetch(`/auth/test/${videoId}/`, {
+            method: "POST",
+            credentials: "include", // Important for cookies
+          });
+
+          if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+          }
+
+          const data = await response.json();
+          updateStatus(
+            `Authentication successful. Expires at: ${new Date(
+              data.expires_at * 1000
+            ).toLocaleString()}`
+          );
+
+          // Store cookies for manual header injection
+          window.cfCookies = data.cookies;
+
+          // Now load the video with manual cookie headers
+          loadVideo(data.play_url);
+        } catch (error) {
+          updateStatus(`Authentication failed: ${error.message}`);
+        }
+      }
+
+      function loadVideo(playUrl) {
+        updateStatus("Loading video...");
+
+        if (Hls.isSupported()) {
+          const hls = new Hls({
+            debug: true,
+            manifestLoadingTimeOut: 30000,
+            manifestLoadingMaxRetry: 3,
+            manifestLoadingRetryDelay: 500,
+            levelLoadingTimeOut: 30000,
+            levelLoadingMaxRetry: 3,
+            levelLoadingRetryDelay: 500,
+            fragLoadingTimeOut: 30000,
+            fragLoadingMaxRetry: 6,
+            fragLoadingRetryDelay: 500,
+            xhrSetup: function (xhr, url) {
+              console.log("XHR setup for:", url);
+
+              // Add CloudFront cookies manually to headers
+              if (window.cfCookies) {
+                const cookieHeader = Object.entries(window.cfCookies)
+                  .map(([k, v]) => `${k}=${v}`)
+                  .join("; ");
+                xhr.setRequestHeader("Cookie", cookieHeader);
+                console.log("Added cookie header:", cookieHeader);
+              }
+            },
+          });
+
+          hls.loadSource(playUrl);
+          hls.attachMedia(video);
+
+          hls.on(Hls.Events.MANIFEST_PARSED, function () {
+            updateStatus("Video loaded successfully! You can now play it.");
+            video.style.display = "block";
+            console.log("HLS manifest parsed successfully");
+          });
+
+          hls.on(Hls.Events.MANIFEST_LOADING, function (event, data) {
+            updateStatus("Loading HLS manifest...");
+            console.log("Loading manifest:", data.url);
+          });
+
+          hls.on(Hls.Events.LEVEL_LOADED, function (event, data) {
+            console.log("Level loaded:", data);
+          });
+
+          hls.on(Hls.Events.ERROR, function (event, data) {
+            console.error("HLS Error:", event, data);
+            if (data.fatal) {
+              switch (data.type) {
+                case Hls.ErrorTypes.NETWORK_ERROR:
+                  updateStatus(
+                    `Fatal network error: ${data.details}. Retrying...`
+                  );
+                  hls.startLoad();
+                  break;
+                case Hls.ErrorTypes.MEDIA_ERROR:
+                  updateStatus(
+                    `Fatal media error: ${data.details}. Recovering...`
+                  );
+                  hls.recoverMediaError();
+                  break;
+                default:
+                  updateStatus(
+                    `Fatal HLS error: ${data.type} - ${data.details}`
+                  );
+                  hls.destroy();
+                  break;
+              }
+            } else {
+              updateStatus(
+                `HLS error (non-fatal): ${data.type} - ${data.details}`
+              );
+            }
+          });
+        } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          // Native HLS support (Safari)
+          video.src = playUrl;
+          video.addEventListener("loadedmetadata", function () {
+            updateStatus("Video loaded successfully! You can now play it.");
+            video.style.display = "block";
+          });
+
+          video.addEventListener("error", function (e) {
+            console.error("Video error:", e);
+            updateStatus("Error loading video");
+          });
+        } else {
+          updateStatus("HLS is not supported in this browser");
+        }
+      }
+
+      // Auto-load video with default ID when page loads (optional)
+      // authenticateAndPlay();
+    </script>
+  </body>
+</html>

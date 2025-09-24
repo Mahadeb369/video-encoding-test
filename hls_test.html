@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>HLS Test Player</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu,
+          Cantarell, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+        margin: 24px;
+        color: #111;
+      }
+      .wrap {
+        max-width: 980px;
+        margin: 0 auto;
+      }
+      .row {
+        display: flex;
+        gap: 16px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      video {
+        width: 100%;
+        aspect-ratio: 16/9;
+        background: #000;
+        border-radius: 12px;
+      }
+      label {
+        font-weight: 600;
+      }
+      select,
+      input[type="text"] {
+        padding: 8px 10px;
+        border: 1px solid #d0d7de;
+        border-radius: 8px;
+        min-width: 280px;
+      }
+      button {
+        padding: 8px 12px;
+        border: 1px solid #d0d7de;
+        border-radius: 8px;
+        background: #f6f8fa;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #eef1f4;
+      }
+      .pill {
+        font-size: 12px;
+        padding: 4px 8px;
+        border-radius: 999px;
+        background: #eef2ff;
+        color: #3730a3;
+        border: 1px solid #c7d2fe;
+      }
+      #log {
+        white-space: pre-wrap;
+        background: #0b1020;
+        color: #c8d1ff;
+        padding: 12px;
+        border-radius: 12px;
+        max-height: 240px;
+        overflow: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+          "Liberation Mono", "Courier New", monospace;
+      }
+      .mt {
+        margin-top: 16px;
+      }
+      .mt-lg {
+        margin-top: 24px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>HLS Test Player <span class="pill">CloudFront + Signed URL</span></h1>
+
+      <div class="row mt-lg">
+        <label for="src">Playlist URL (.m3u8):</label>
+        <input
+          id="src"
+          type="text"
+          value="https://cdn.qa.aimonk.live/annotated_track_test-final/9th_sept_IMG_3551_processed.m3u8"
+        />
+        <button id="load">Load</button>
+        <button id="play">Play</button>
+        <button id="pause">Pause</button>
+        <label for="quality">Quality:</label>
+        <select id="quality">
+          <option value="-1">Auto</option>
+        </select>
+      </div>
+
+      <div class="mt">
+        <video id="video" controls playsinline></video>
+      </div>
+
+      <h3 class="mt-lg">Debug log</h3>
+      <div id="log" class="mt"></div>
+    </div>
+
+    <!-- hls.js for browsers without native HLS (Chrome/Firefox/Edge) -->
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const video = $("video");
+      const logEl = $("log");
+      const qualitySelect = $("quality");
+      let hls;
+
+      function log(...args) {
+        const line = args
+          .map((a) => (typeof a === "object" ? JSON.stringify(a) : String(a)))
+          .join(" ");
+        console.log("[HLS]", ...args);
+        logEl.textContent += line + "\\n";
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+
+      function destroyHls() {
+        if (hls) {
+          try {
+            hls.destroy();
+          } catch {}
+          hls = null;
+        }
+      }
+
+      function load(src) {
+        destroyHls();
+        log("Loading:", src);
+
+        if (Hls.isSupported()) {
+          hls = new Hls({
+            // Tweak these if needed
+            lowLatencyMode: true,
+            backBufferLength: 90,
+            enableWorker: true,
+          });
+          hls.attachMedia(video);
+
+          hls.on(Hls.Events.MEDIA_ATTACHED, () => {
+            log("Media attached");
+            hls.loadSource(src);
+          });
+
+          hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
+            log(
+              "Manifest parsed. Levels:",
+              data.levels.map((l) => (l.height || l.name || "unknown") + "p")
+            );
+            // Populate quality menu
+            qualitySelect.innerHTML = '<option value="-1">Auto</option>';
+            data.levels.forEach((level, i) => {
+              const label = level.height
+                ? level.height + "p"
+                : level.name || "Level " + i;
+              const opt = document.createElement("option");
+              opt.value = String(i);
+              opt.textContent = label;
+              qualitySelect.appendChild(opt);
+            });
+            // Autoplay if allowed
+            try {
+              video.play();
+            } catch (e) {
+              log("Autoplay blocked:", e.toString());
+            }
+          });
+
+          hls.on(Hls.Events.ERROR, (event, data) => {
+            log("HLS error:", data.type, data.details, "fatal:", data.fatal);
+            if (data.response) {
+              log(
+                "Request URL:",
+                data.response.url,
+                "code:",
+                data.response.code
+              );
+            }
+            if (data.fatal) {
+              switch (data.type) {
+                case Hls.ErrorTypes.NETWORK_ERROR:
+                  log("Fatal network error. Try to recover...");
+                  hls.startLoad();
+                  break;
+                case Hls.ErrorTypes.MEDIA_ERROR:
+                  log("Fatal media error. Try to recover...");
+                  hls.recoverMediaError();
+                  break;
+                default:
+                  log("Unrecoverable error. Destroying instance.");
+                  destroyHls();
+                  break;
+              }
+            }
+          });
+        } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
+          // Safari / iOS
+          video.src = src;
+          video.addEventListener("loadedmetadata", () => {
+            log("Native HLS metadata loaded");
+            try {
+              video.play();
+            } catch (e) {
+              log("Autoplay blocked:", e.toString());
+            }
+          });
+          video.addEventListener("error", () => {
+            log(
+              "Native video error. MediaError code:",
+              video.error && video.error.code
+            );
+          });
+        } else {
+          log("This browser does not support HLS playback.");
+          alert(
+            "This browser does not support HLS playback. Try Chrome/Firefox with hls.js or Safari."
+          );
+        }
+      }
+
+      // UI events
+      $("load").addEventListener("click", () => load($("src").value.trim()));
+      $("play").addEventListener("click", () => video.play());
+      $("pause").addEventListener("click", () => video.pause());
+      qualitySelect.addEventListener("change", () => {
+        if (!hls) return;
+        hls.currentLevel = parseInt(qualitySelect.value, 10); // -1 is Auto
+        log("Set quality to level", hls.currentLevel);
+      });
+
+      // Auto-load initial URL on page open
+      window.addEventListener("DOMContentLoaded", () =>
+        load($("src").value.trim())
+      );
+    </script>
+  </body>
+</html>

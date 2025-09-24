@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AIMonk — CloudFront Signed Cookies Player</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+      body {
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica,
+          Arial, sans-serif;
+        background: #0b0d12;
+        color: #e7eaf0;
+        margin: 0;
+        padding: 24px;
+      }
+      .wrap {
+        max-width: 960px;
+        margin: 0 auto;
+      }
+      .card {
+        background: #141824;
+        border: 1px solid #20263a;
+        border-radius: 14px;
+        padding: 18px 18px 10px;
+        margin-bottom: 16px;
+      }
+      h2,
+      h3 {
+        margin: 8px 0 12px;
+      }
+      button,
+      input {
+        font: inherit;
+        border-radius: 10px;
+        border: 1px solid #2a3150;
+        background: #0f1320;
+        color: #e7eaf0;
+        padding: 10px;
+      }
+      input[type="url"] {
+        width: 100%;
+      }
+      .hint {
+        color: #9fb0d1;
+        font-size: 12px;
+        margin-top: 6px;
+      }
+      video {
+        width: 100%;
+        max-height: 70vh;
+        background: #000;
+        border-radius: 12px;
+        margin-top: 14px;
+      }
+      .ok {
+        color: #7cf6b5;
+      }
+      .err {
+        color: #ff8b8b;
+      }
+      .log {
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 12px;
+        background: #0f1320;
+        border: 1px dashed #2a3150;
+        border-radius: 10px;
+        padding: 10px;
+        max-height: 220px;
+        overflow: auto;
+        color: #b9c7e6;
+        margin-top: 10px;
+        white-space: pre-wrap;
+      }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@latest"></script>
+  </head>
+  <body>
+    <div class="wrap">
+      <h2>CloudFront Signed Cookies Player</h2>
+
+      <div class="card">
+        <h3>1) Set signed cookies (fixed values)</h3>
+        <div class="hint">
+          This page will try to set cookies for <b>.qa.aimonk.live</b> (covers
+          <code>cdn.qa.aimonk.live</code>).<br />
+          If you loaded this page from <i>localhost</i>, browsers won't allow
+          setting cookies for another domain—serve it from a host under
+          <code>qa.aimonk.live</code>.
+        </div>
+        <div style="margin: 12px 0">
+          <button id="setCookiesBtn">Set Cookies</button>
+          <span id="cookieStatus" class="hint"></span>
+        </div>
+        <div class="log" id="log"></div>
+      </div>
+
+      <div class="card">
+        <h3>2) Play stream</h3>
+        <label for="streamUrl">HLS URL</label>
+        <input
+          id="streamUrl"
+          type="url"
+          value="https://cdn.qa.aimonk.live/annotated_track_test-final/9th_sept_IMG_3551_processed.m3u8"
+        />
+        <div style="margin: 12px 0">
+          <button id="playBtn">Play</button>
+          <span class="hint"
+            >Safari/iOS plays natively; others use hls.js.</span
+          >
+        </div>
+        <div id="err" class="err"></div>
+        <video id="vid" controls playsinline></video>
+      </div>
+    </div>
+
+    <script>
+      /** === Fixed values you provided === **/
+      const COOKIE_DOMAIN_PRIMARY = ".qa.aimonk.live"; // prefer this (covers cdn.qa.aimonk.live)
+      const COOKIE_DOMAIN_FALLBACK = "cdn.qa.aimonk.live"; // fallback attempt
+      const COOKIE_TTL_SECONDS = Math.max(
+        60,
+        Math.floor(1758689004 - Date.now() / 1000)
+      ); // until your expiry
+
+      const COOKIES = {
+        "CloudFront-Key-Pair-Id": "K34IF82SS6BXRE",
+        "CloudFront-Policy":
+          "eyJTdGF0ZW1lbnQiOlt7IlJlc291cmNlIjoiaHR0cHM6Ly9jZG4ucWEuYWltb25rLmxpdmUvYW5ub3RhdGVkX3RyYWN0X3Rlc3QtZmluYWwvKiIsIkNvbmRpdGlvbiI6eyJEYXRlTGVzc1RoYW4iOnsiQVdTOkVwb2NoVGltZSI6MTc1ODY4OTAwNH19fV19",
+        "CloudFront-Signature":
+          "Jg6PocJ7wkAO6TuZsfNai2WyvCnUszw9lGCnlXT5XH8tdKU6OISzaIyUqzlaY1zYAu8OpeUjArOG0k5u1LpYA65yjWjUVzSOch-d4eFMVSgPvYTkuP0t5VXoEYKX-36X0IFcnWH0bvckfS0siKt9uACzQBRlDZyk~9-sd3YmH-6tHgKLPlV4dq9mIdcu-FDz-kjkYYGotj2IROQAONhF2lHYLmhw1aqa3cHBisY2Nk4qsgwYQ7pkhOh76LkVlTReMMuO3xmUzXrSg7lCtRddl4F6bQKi-LP53tBpaev6mHHpq7uyRb8j5iAa~EBDOSRqvy5-7B13WKG~2Ma16xVyeg__",
+      };
+      /** ================================= **/
+
+      function log(msg) {
+        const el = document.getElementById("log");
+        el.textContent += msg + "\n";
+        el.scrollTop = el.scrollHeight;
+      }
+      function setErr(msg) {
+        document.getElementById("err").textContent = msg || "";
+      }
+
+      function setCookie(name, value, domain) {
+        let s = `${name}=${value}; Path=/; Secure; SameSite=None`;
+        if (domain) s += `; Domain=${domain}`;
+        // Max-Age helps browsers drop cookies when expired; CloudFront also enforces the Policy expiry.
+        s += `; Max-Age=${COOKIE_TTL_SECONDS}`;
+        document.cookie = s;
+      }
+
+      function trySetAllCookies(domain) {
+        for (const [k, v] of Object.entries(COOKIES)) setCookie(k, v, domain);
+        log(`Set cookies for domain: ${domain}`);
+      }
+
+      document.getElementById("setCookiesBtn").onclick = () => {
+        try {
+          // Primary attempt: .qa.aimonk.live (works if this page is served from any subdomain of qa.aimonk.live)
+          trySetAllCookies(COOKIE_DOMAIN_PRIMARY);
+
+          // Fallback attempt: cdn.qa.aimonk.live (in case your serving host is exactly that)
+          trySetAllCookies(COOKIE_DOMAIN_FALLBACK);
+
+          document.getElementById("cookieStatus").innerHTML =
+            '<span class="ok">Cookies set. Click <b>Play</b>.</span>';
+        } catch (e) {
+          setErr("Failed to set cookies: " + e.message);
+        }
+      };
+
+      function isSafariLike() {
+        const ua = navigator.userAgent;
+        const isIOS = /iPad|iPhone|iPod/.test(ua);
+        const isSafari = /^((?!chrome|android).)*safari/i.test(ua);
+        return isIOS || isSafari;
+      }
+
+      let hlsInstance = null;
+
+      document.getElementById("playBtn").onclick = () => {
+        try {
+          const url = (document.getElementById("streamUrl").value || "").trim();
+          if (!url) {
+            setErr("Enter a stream URL");
+            return;
+          }
+          setErr("");
+          const vid = document.getElementById("vid");
+
+          if (hlsInstance) {
+            hlsInstance.destroy();
+            hlsInstance = null;
+          }
+
+          if (isSafariLike()) {
+            vid.src = url;
+            vid.play().catch(() => {});
+            log("Playing natively (Safari/iOS)");
+          } else if (window.Hls && Hls.isSupported()) {
+            hlsInstance = new Hls({ enableWorker: true });
+            hlsInstance.on(Hls.Events.ERROR, (_, d) =>
+              log(`HLS error: ${d && (d.details || d.type || "unknown")}`)
+            );
+            hlsInstance.on(Hls.Events.MANIFEST_PARSED, () =>
+              log("Manifest parsed")
+            );
+            hlsInstance.loadSource(url);
+            hlsInstance.attachMedia(vid);
+            vid.play().catch(() => {});
+            log("Playing via hls.js");
+          } else {
+            setErr("HLS not supported and hls.js unavailable.");
+          }
+        } catch (e) {
+          setErr("Play failed. See log.");
+          log(String((e && e.stack) || e));
+        }
+      };
+    </script>
+  </body>
+</html>
